@@ -13,6 +13,7 @@ for _, mod in chunks do
 			q.vague = q.flags:find("v", 1, true) ~= nil
 			q.famous = q.flags:find("f", 1, true) ~= nil
 			q.fandom = q.flags:find("d", 1, true) ~= nil
+			q.wide = q.flags:find("w", 1, true) ~= nil -- a typical player can think of 7+ answers
 			table.insert(Bank.all, q)
 			Bank.byPack[q.pack] = Bank.byPack[q.pack] or {}
 			table.insert(Bank.byPack[q.pack], q)

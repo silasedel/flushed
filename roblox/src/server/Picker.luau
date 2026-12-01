@@ -4,6 +4,7 @@
 --  * topics drawn by weight (science/geography/history lead), at most 2 entertainment prompts
 --  * at most one brainrot (in ~40% of games), "Name something..." (~1/3) and "famous X" (~35%) prompt
 --  * the same topic never twice in a row when there's a way around it
+--  * random games favour wide-open prompts (flag "w" from data/breadth.js)
 local Config = require(game:GetService("ReplicatedStorage").Shared.Config)
 local Bank = require(script.Parent.QuestionBank)
 
@@ -17,6 +18,16 @@ local function shuffle(list)
 		a[i], a[j] = a[j], a[i]
 	end
 	return a
+end
+
+-- random order where wide-open prompts (7+ answers a typical player knows) tend to come first: ~3x as likely to be picked
+local function wideFirst(list)
+	local keyed = {}
+	for _, q in list do table.insert(keyed, { rng:NextNumber() ^ (q.wide and 1 / 3 or 1), q }) end
+	table.sort(keyed, function(a, b) return a[1] > b[1] end)
+	local out = {}
+	for i, k in keyed do out[i] = k[2] end
+	return out
 end
 
 local function pickPack(exclude)
@@ -54,7 +65,7 @@ function Picker.pick(profile, n, exclude, pack)
 		table.sort(old, function(a, b) return seen[a.id] < seen[b.id] end)
 		for i = 1, math.min(#old, math.max(n * 6, 40)) do table.insert(fresh, old[i]) end
 	end
-	local sh = shuffle(fresh)
+	local sh = pack and shuffle(fresh) or wideFirst(fresh)
 	local picks, picked = {}, {}
 	local recentG = {}
 	for _, g in profile.recentGroups or {} do recentG[g] = true end

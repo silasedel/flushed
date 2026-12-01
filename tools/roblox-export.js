@@ -12,8 +12,9 @@ vm.createContext(ctx);
 const qdir = path.join(root, 'data', 'questions');
 const tracked = new Set(require('child_process').execSync('git ls-files data/questions', { cwd: root }).toString().split('\n').map(p => p.split('/').pop()));
 for (const f of fs.readdirSync(qdir).filter(f => f.endsWith('.js') && tracked.has(f)).sort()) vm.runInContext(fs.readFileSync(path.join(qdir, f), 'utf8'), ctx);
-for (const f of ['difficulty.js', 'wording.js', 'families.js', 'removed.js']) vm.runInContext(fs.readFileSync(path.join(root, 'data', f), 'utf8'), ctx);
+for (const f of ['difficulty.js', 'wording.js', 'families.js', 'removed.js', 'breadth.js']) vm.runInContext(fs.readFileSync(path.join(root, 'data', f), 'utf8'), ctx);
 const K = ctx.KRILLION;
+const BREADTH = K.breadth || {};
 const REMOVED = new Set(K.removed || []), DIFF = K.difficulty || {}, WORD = K.wording || {}, FAMILY = K.family || {};
 
 // --- same rules as js/game.js ---
@@ -34,7 +35,7 @@ for (const q0 of K.questions) {
   out.push({
     id: q.id, q: q.q, pack: q.pack, diff: q.diff, cat: q.cat,
     group: groupOf(q),
-    flags: (isBrainrot(q) ? 'b' : '') + (isVague(q) ? 'v' : '') + (isFamous(q) ? 'f' : '') + (isFandom(q) ? 'd' : ''),
+    flags: (isBrainrot(q) ? 'b' : '') + (isVague(q) ? 'v' : '') + (isFamous(q) ? 'f' : '') + (isFandom(q) ? 'd' : '') + (BREADTH[q.id] === 4 ? 'w' : ''),
     // phrase matching ("lemon gatorade" -> Lemon) is off for geography and letter prompts, same as js/match.js
     noContain: q.pack === 'geography' || /\b(starts?|starting|beginning|begins)\s+with\b/i.test(q.q) || undefined,
     anchor: am ? [am[1].toLowerCase(), M.norm(am[2])] : undefined,

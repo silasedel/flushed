@@ -87,6 +87,10 @@
   // ---------- RNG ----------
   function strHash(s) { let h = 2166136261; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return h >>> 0; }
   function rng(seed) { let a = seed >>> 0; return () => { a = (a + 0x6D2B79F5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
+  // wide-open prompts (data/breadth.js rating 4: a typical player can think of 7+ answers) come up ~3x as often in Daily & Unlimited
+  const WIDE = window.KRILLION.breadth || {};
+  const isWide = q => WIDE[q.id] === 4;
+  function wideFirst(arr, r = Math.random) { return arr.map(q => [Math.pow(r(), isWide(q) ? 1 / 3 : 1), q]).sort((a, b) => b[0] - a[0]).map(x => x[1]); }
   function shuffle(arr, r = Math.random) { const a = arr.slice(); for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(r() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; }
 
   // ---------- dates ----------
@@ -134,6 +138,7 @@
       const vagueBlocked = !allowVague || picks.some(isVague);
       for (let k = 0; k < ord.length; k++) {
         const c = ord[(start + k) % ord.length];
+        if (!isWide(c) && k < ord.length - 1 && r() < 0.67) continue; // favour wide-open prompts
         if (casualOK(c) && !picks.includes(c) && !(vagueBlocked && isVague(c))) { picks.push(c); used.set(p, n + 1); break; }
       }
     }
@@ -166,7 +171,7 @@
       const old = pool.filter(q => seen[q.id] !== undefined).sort((a, b) => seen[a.id] - seen[b.id]);
       fresh = unseen.concat(old.slice(0, Math.max(n * 6, 40)));
     }
-    const sh = shuffle(fresh); const picks = [];
+    const sh = pack ? shuffle(fresh) : wideFirst(fresh); const picks = [];
     const recentG = new Set(store.recentGroups || []); // groups served in your last few games
     const inGame = new Set(exclude.map(id => BY_ID.get(id)).filter(Boolean).map(groupOf).slice(-12));
     const allowVague = Math.random() < 1 / 3; // "Name something that…" only in about a third of games

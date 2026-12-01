@@ -57,6 +57,9 @@ fs.writeFileSync(wfile, wsrc.slice(0, wm.index) + 'KRILLION.wording = {\n' + Obj
 let dsrc = fs.readFileSync(dfile, 'utf8');
 const dm = /KRILLION\.difficulty = (\{[\s\S]*\});?\s*$/.exec(dsrc);
 const diff = JSON.parse(dm[1]);
+// prompts rated 1-2 in data/breadth.js (a typical teen can think of three answers or fewer) leave the easy pool too
+const bctx = { KRILLION: {} }; require('vm').runInNewContext(fs.readFileSync(path.join(root, 'data', 'breadth.js'), 'utf8'), bctx);
+for (const [id, b] of Object.entries(bctx.KRILLION.breadth)) if (b <= 2) NARROW.push(id);
 let moved = 0;
 for (const id of new Set(NARROW)) if (diff[id] !== 'medium' && diff[id] !== 'hard') { diff[id] = 'medium'; moved++; }
 fs.writeFileSync(dfile, dsrc.slice(0, dm.index) + 'KRILLION.difficulty = ' + JSON.stringify(diff) + ';\n');
