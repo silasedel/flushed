@@ -35,7 +35,7 @@ for (const q0 of K.questions) {
   out.push({
     id: q.id, q: q.q, pack: q.pack, diff: q.diff, cat: q.cat,
     group: groupOf(q),
-    flags: (isBrainrot(q) ? 'b' : '') + (isVague(q) ? 'v' : '') + (isFamous(q) ? 'f' : '') + (isFandom(q) ? 'd' : '') + (BREADTH[q.id] === 4 ? 'w' : ''),
+    flags: (isBrainrot(q) ? 'b' : '') + (isVague(q) ? 'v' : '') + (isFamous(q) ? 'f' : '') + (isFandom(q) ? 'd' : '') + (BREADTH[q.id] >= 5 ? 'w' : ''),
     // phrase matching ("lemon gatorade" -> Lemon) is off for geography and letter prompts, same as js/match.js
     noContain: q.pack === 'geography' || /\b(starts?|starting|beginning|begins)\s+with\b/i.test(q.q) || undefined,
     anchor: am ? [am[1].toLowerCase(), M.norm(am[2])] : undefined,

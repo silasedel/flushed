@@ -30,10 +30,15 @@ local function wideFirst(list)
 	return out
 end
 
+local casualN = {}
+for _, q in Bank.casual do casualN[q.pack] = (casualN[q.pack] or 0) + 1 end
+
 local function pickPack(exclude)
 	local opts, total = {}, 0
 	for p, w in Config.WEIGHTS do
-		if not exclude[p] then table.insert(opts, { p, w }); total += w end
+		-- a topic with few casual prompts is drawn less often, so its handful of prompts don't repeat constantly
+		w *= math.min(1, (casualN[p] or 0) / 100)
+		if w > 0 and not exclude[p] then table.insert(opts, { p, w }); total += w end
 	end
 	table.sort(opts, function(a, b) return a[1] < b[1] end)
 	local x = rng:NextNumber() * total

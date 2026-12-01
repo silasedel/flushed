@@ -87,9 +87,9 @@
   // ---------- RNG ----------
   function strHash(s) { let h = 2166136261; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return h >>> 0; }
   function rng(seed) { let a = seed >>> 0; return () => { a = (a + 0x6D2B79F5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
-  // wide-open prompts (data/breadth.js rating 4: a typical player can think of 7+ answers) come up ~3x as often in Daily & Unlimited
+  // everyday wide-open prompts (data/breadth.js rating 5) come up ~3x as often in Daily & Unlimited
   const WIDE = window.KRILLION.breadth || {};
-  const isWide = q => WIDE[q.id] === 4;
+  const isWide = q => WIDE[q.id] >= 5;
   function wideFirst(arr, r = Math.random) { return arr.map(q => [Math.pow(r(), isWide(q) ? 1 / 3 : 1), q]).sort((a, b) => b[0] - a[0]).map(x => x[1]); }
   function shuffle(arr, r = Math.random) { const a = arr.slice(); for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(r() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; }
 
@@ -114,8 +114,12 @@
   // entertainment trails, and any dive can come out science-heavy, geography-heavy or mixed.
   // Mostly brainy: science, geography and history lead; entertainment is a sprinkle.
   const WEIGHTS = { science: 4, geography: 3.2, general: 2.6, language: 1.3, fun: 0.8, sports: 0.6, gaming: 0.55, pop: 0.45, music: 0.35, movies: 0.3 };
+  // a topic with few casual prompts is drawn less often, so its handful of prompts don't repeat every day
+  const CASUAL_N = {};
+  QS.forEach(q => { if (q.diff === 'easy' && !/\b(character|villain|cast member|episode)\b/i.test(q.q)) CASUAL_N[q.pack] = (CASUAL_N[q.pack] || 0) + 1; });
+  const casualWeight = p => WEIGHTS[p] * Math.min(1, (CASUAL_N[p] || 0) / 100);
   function pickPack(rand, exclude) {
-    const opts = Object.entries(WEIGHTS).filter(([p]) => !exclude.has(p));
+    const opts = Object.entries(WEIGHTS).map(([p]) => [p, casualWeight(p)]).filter(([p, w]) => w > 0 && !exclude.has(p));
     let x = rand() * opts.reduce((n, [, w]) => n + w, 0);
     for (const [p, w] of opts) { if ((x -= w) <= 0) return p; }
     return opts[opts.length - 1][0];

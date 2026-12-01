@@ -57,10 +57,13 @@ fs.writeFileSync(wfile, wsrc.slice(0, wm.index) + 'KRILLION.wording = {\n' + Obj
 let dsrc = fs.readFileSync(dfile, 'utf8');
 const dm = /KRILLION\.difficulty = (\{[\s\S]*\});?\s*$/.exec(dsrc);
 const diff = JSON.parse(dm[1]);
-// prompts rated 1-2 in data/breadth.js (a typical teen can think of three answers or fewer) leave the easy pool too
+// only everyday, wide-open prompts (data/breadth.js rating 5) stay in the easy pool
 const bctx = { KRILLION: {} }; require('vm').runInNewContext(fs.readFileSync(path.join(root, 'data', 'breadth.js'), 'utf8'), bctx);
-for (const [id, b] of Object.entries(bctx.KRILLION.breadth)) if (b <= 2) NARROW.push(id);
+for (const [id, b] of Object.entries(bctx.KRILLION.breadth)) if (b <= 4) NARROW.push(id);
 let moved = 0;
 for (const id of new Set(NARROW)) if (diff[id] !== 'medium' && diff[id] !== 'hard') { diff[id] = 'medium'; moved++; }
+// everyday prompts (rating 5) belong in the easy pool even if an earlier pass moved them out
+const NARROW_SET = new Set(NARROW); let restored = 0;
+for (const [id, b] of Object.entries(bctx.KRILLION.breadth)) if (b >= 5 && !NARROW_SET.has(id) && diff[id] !== 'easy') { diff[id] = 'easy'; restored++; }
 fs.writeFileSync(dfile, dsrc.slice(0, dm.index) + 'KRILLION.difficulty = ' + JSON.stringify(diff) + ';\n');
-console.log(`reworded ${Object.keys(WORD).length} prompts, moved ${moved} narrow prompts from easy to medium`);
+console.log(`reworded ${Object.keys(WORD).length} prompts, moved ${moved} narrow prompts from easy to medium, kept ${restored} everyday prompts easy`);

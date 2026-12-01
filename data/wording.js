@@ -39,7 +39,7 @@ KRILLION.wording = {
 "geo-0038": "Name a country that borders only one other country.",
 "geo-0048": "Name a country that still has a king or queen.",
 "geo-0055": "Name a capital city in North America or the Caribbean.",
-"geo-0062": "Name one of the 10 biggest US cities.",
+"geo-0062": "Name one of the 100 biggest US cities.",
 "geo-0067": "Name a city in China.",
 "geo-0076": "Name an official city in England.",
 "geo-0091": "Name a US state capital that isn't the state's biggest city.",
