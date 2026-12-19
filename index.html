@@ -10,7 +10,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=Pixelify+Sans:wght@400;500;600;700&family=VT323&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="css/style.css?v=mx56gfuw">
+<link rel="stylesheet" href="css/style.css?v=mxturycn">
 </head>
 <body>
 <canvas id="ocean" aria-hidden="true"></canvas>
@@ -62,7 +62,7 @@
         <p class="howto-tiers" id="howto-tiers"></p>
       </div>
       <button class="btn-begin" id="btn-begin"><span class="tri">▼</span><span id="begin-label">FLUSH</span><span class="tri">▼</span></button>
-      <div class="ranked-row"><button class="btn-ranked" id="btn-ranked">RANKED</button></div>
+      <div class="ranked-row"><button class="btn-ranked" id="btn-ranked">RANKED</button><button class="btn-ranked btn-party" id="btn-party">PLAY WITH FRIENDS</button></div>
       <p class="fine-print">Ranked: entry is spent when the run starts and is non-refundable once you answer. Same price for everyone. Payout = R$1 per 5 points up to the typical score, then R$1 per 25 points above it, rounded down. About half of runs come out ahead; overall the house keeps a small cut. Boosts: your first 3 ranked runs pay ×1.3/×1.2/×1.1, and after 3 losses in a row your next run pays ×1.3. Shop items are cosmetic, final sale. Pretend Robux with no real-world value.</p>
       <nav class="title-bar">
         <div class="len-pick" role="radiogroup" aria-label="Prompts per game"><span class="len-label">PROMPTS</span><button role="radio" data-len="5">5</button><button role="radio" data-len="7">7</button><button role="radio" data-len="10">10</button><button role="radio" data-len="0" aria-label="Endless">∞</button></div>
@@ -91,6 +91,7 @@
           <p id="q-text">…</p>
         </div>
         <div class="intro-pill" id="intro-pill">flushing · the clock starts in <b id="intro-n">2</b></div>
+        <ul class="pt-live" id="pt-live" aria-label="Who has answered" hidden></ul>
         <ul class="tried" id="tried"></ul>
         <div class="dock">
         <div class="suggest-box" id="suggest-box" hidden aria-live="polite">
@@ -129,6 +130,7 @@
         <p class="reveal-answer" id="reveal-answer">"Scarf"</p>
         <p class="reveal-pts" id="reveal-pts">+10 PTS · flush 30m</p>
         <p class="reveal-blurb" id="reveal-blurb"></p>
+        <ol class="pt-rev" id="pt-rev" aria-label="What everyone answered" hidden></ol>
         </div>
         <div class="rev-btns"><button class="btn btn-wide" id="btn-descend">KEEP FLUSHING</button><button class="btn btn-end" id="btn-endrun" hidden>END RUN ▲</button></div>
       </div>
@@ -162,6 +164,12 @@
       <p class="res-score"><b id="res-score">0</b><span class="res-depth" id="res-depth">-0m</span></p>
       <p class="res-zone" id="res-zone"></p>
       <p class="res-coins" id="res-coins"></p>
+
+      <section class="res-party" id="res-party" hidden>
+        <h2 class="sec-h">FINAL SCORES</h2>
+        <p class="rp-head" id="rp-head"></p>
+        <ol class="rp-list" id="rp-list"></ol>
+      </section>
 
       <h2 class="sec-h">FLUSH LOG <span>DEEPER ↓ RARER</span></h2>
       <svg class="dive-chart" id="dive-chart" viewBox="0 0 480 270" role="img" aria-label="Points per prompt"></svg>
@@ -206,6 +214,33 @@
     </div>
   </section>
 
+  <!-- ============ PLAY WITH FRIENDS ============ -->
+  <section class="screen" id="screen-party" aria-label="Play with friends">
+    <div class="sheet pt-sheet">
+      <div class="sheet-head"><h2>PLAY WITH FRIENDS</h2><button class="icon-btn" data-go="title" aria-label="Back"><svg><use href="#i-close"/></svg></button></div>
+      <p class="pt-msg" id="pt-msg" role="alert" hidden></p>
+      <div id="pt-door">
+        <p class="sheet-sub">Everyone gets the same 7 prompts at the same time. Nobody moves on until everyone has answered.</p>
+        <label class="pt-label" for="pt-name">YOUR NAME</label>
+        <input class="pt-in" id="pt-name" type="text" maxlength="14" autocomplete="off" spellcheck="false">
+        <button class="btn-begin" id="pt-create"><span class="tri">▼</span>CREATE LOBBY<span class="tri">▼</span></button>
+        <form id="pt-joinf" autocomplete="off">
+          <label class="pt-label" for="pt-code">OR ENTER A FRIEND'S CODE</label>
+          <div class="pt-row"><input class="pt-in pt-code" id="pt-code" type="text" maxlength="4" placeholder="ABCD" autocomplete="off" autocapitalize="characters" spellcheck="false" enterkeyhint="go"><button class="btn-ranked btn-party" id="pt-join" type="submit">JOIN</button></div>
+        </form>
+      </div>
+      <div id="pt-room" hidden>
+        <p class="pt-label">LOBBY CODE</p>
+        <div class="pt-row"><b class="pt-big" id="pt-big"></b><button class="btn-ranked btn-party" id="pt-copy">COPY INVITE LINK</button></div>
+        <p class="pt-label">PLAYERS <span id="pt-count"></span></p>
+        <ul class="pt-list" id="pt-list"></ul>
+        <p class="sheet-sub pt-wait" id="pt-wait" aria-live="polite"></p>
+        <button class="btn-begin" id="pt-start" hidden></button>
+        <button class="tab-btn pt-leave" id="pt-leave">LEAVE LOBBY</button>
+      </div>
+    </div>
+  </section>
+
   <!-- ============ PACKS ============ -->
   <section class="screen" id="screen-packs" aria-label="Themed packs">
     <div class="sheet">
@@ -221,6 +256,7 @@
       <div class="sheet-head"><h2>MENU</h2><button class="icon-btn" data-close aria-label="Close"><svg><use href="#i-close"/></svg></button></div>
       <button class="menu-item" data-act="home"><svg class="ico"><use href="#i-home"/></svg> HOME</button>
       <button class="menu-item" data-act="unlimited"><svg class="ico"><use href="#i-play"/></svg> PLAY</button>
+      <button class="menu-item" data-act="party"><svg class="ico"><use href="#i-share"/></svg> PLAY WITH FRIENDS</button>
       <button class="menu-item" data-act="packs"><svg class="ico"><use href="#i-cube"/></svg> THEMED PACKS</button>
             <button class="menu-item" data-act="shop"><svg class="ico"><use href="#i-cube"/></svg> SHOP</button>
       <button class="menu-item" data-act="stats"><svg class="ico"><use href="#i-chart"/></svg> STATISTICS</button>
@@ -244,17 +280,19 @@
   <div class="zone-banner" id="zone-banner"></div>
 </div>
 
-<script>window.FLUSHED_V='mx56gfuw';</script>
-<script src="js/db.js?v=mx56gfuw"></script>
-<script src="data/questions.bundle.js?v=mx56gfuw"></script>
-<script src="data/families.js?v=mx56gfuw"></script>
-<script src="data/removed.js?v=mx56gfuw"></script>
-<script src="data/difficulty.js?v=mx56gfuw"></script>
-<script src="data/wording.js?v=mx56gfuw"></script>
-<script src="data/breadth.js?v=mx56gfuw"></script>
-<script src="js/match.js?v=mx56gfuw"></script>
-<script src="js/sound.js?v=mx56gfuw"></script>
-<script src="js/ocean.js?v=mx56gfuw"></script>
-<script src="js/game.js?v=mx56gfuw"></script>
+<script>window.FLUSHED_V='mxturycn';</script>
+<script src="js/db.js?v=mxturycn"></script>
+<script src="data/questions.bundle.js?v=mxturycn"></script>
+<script src="data/families.js?v=mxturycn"></script>
+<script src="data/removed.js?v=mxturycn"></script>
+<script src="data/difficulty.js?v=mxturycn"></script>
+<script src="data/wording.js?v=mxturycn"></script>
+<script src="data/breadth.js?v=mxturycn"></script>
+<script src="js/match.js?v=mxturycn"></script>
+<script src="js/sound.js?v=mxturycn"></script>
+<script src="js/ocean.js?v=mxturycn"></script>
+<script src="js/net.js?v=mxturycn"></script>
+<script src="js/party.js?v=mxturycn"></script>
+<script src="js/game.js?v=mxturycn"></script>
 </body>
 </html>

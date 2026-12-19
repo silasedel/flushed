@@ -242,6 +242,7 @@
 
   function startGame(mode, key) {
     Sound.unlock();
+    if (!G && room) leaveRoom();
     if (G) { if (G.mode === mode && G.key === key && mode !== 'unlimited') return showGame(); return leaveThen(() => startGame(mode, key)); }
     if (mode === 'daily') {
       key = todayKey();
@@ -263,15 +264,15 @@
 
   const INTRO_MS = 3200;
   function beginQuestion(i, fresh) {
-    G.idx = i; G.input = ''; G.tries = []; markSeen(G.ids[i]);
+    G.idx = i; G.input = ''; G.tries = []; markSeen(G.ids[i]); if (inParty()) room.at(G.partyGame, i);
     if (fresh) { // first prompt: the duck gets flushed down the toilet before the clock starts
       G.phase = 'intro'; G.phaseEnd = Date.now() + INTRO_MS;
       Ocean.setView('intro', true); Ocean.flush(); Sound.flush();
     } else { G.phase = 'answering'; G.phaseEnd = Date.now() + answerMs(); Sound.go(); }
-    save(); renderQuestion();
+    save(); saveRoom(); renderQuestion();
   }
 
-  function setPhase(p, ms) { G.phase = p; G.phaseEnd = ms ? Date.now() + ms : 0; save(); }
+  function setPhase(p, ms) { G.phase = p; G.phaseEnd = ms ? Date.now() + ms : 0; save(); saveRoom(); }
 
   function tick() {
     if (!G || G.pausedLeft !== undefined) return;
@@ -300,7 +301,7 @@
     if (!val) { shake(); return; }
     const n = window.Match.norm(val);
     // secret cheat: 6969 = instant Sigma (the prompt's one-in-a-million answer)
-    if (val.replace(/\s/g, '') === '6969') { const sig = parseAnswers(curQ()).list.find(x => x.score === 100); if (sig) { clearSuggest(); return accept(sig, val, sig.name, undefined, true); } }
+    if (!inParty() && val.replace(/\s/g, '') === '6969') { const sig = parseAnswers(curQ()).list.find(x => x.score === 100); if (sig) { clearSuggest(); return accept(sig, val, sig.name, undefined, true); } }
     // second Enter on a suggestion accepts it
     if (pendingSuggest && pendingSuggest.n === n) { const a = pendingSuggest.answer, typed = pendingSuggest.typed, lb = pendingSuggest.label; clearSuggest(); return accept(a, typed, lb !== a.name ? lb : undefined); }
     const m = window.Match.matchExact(curQ(), val);
@@ -336,12 +337,14 @@
     if (cheat) G.results[G.idx].cheat = true; // 6969 test cheat: the game plays out, but it stays out of your stats
     G.sinkFrom = G.depth; G.score += ans.score; G.depth += Math.round(t.depth * depthScale(lenOf(G)));
     if (!cheat) store.tiers[ans.score] = (store.tiers[ans.score] || 0) + 1;
+    if (inParty()) room.answer({ s: ans.score, a: display || ans.name, m: ans.name });
     Sound.correct(ans.score);
     sink();
   }
 
   function miss(reason) {
     G.results[G.idx] = { id: G.ids[G.idx], answer: null, input: G.tries[G.tries.length - 1] || '', score: 0, tries: G.tries.slice(), reason };
+    if (inParty()) room.answer({ s: 0, a: G.results[G.idx].input, w: reason });
     setPhase('reveal'); save();
     Sound.miss();
     renderReveal(true);
@@ -359,6 +362,7 @@
 
   function next() {
     if (!G || G.phase !== 'reveal') return;
+    if (inParty()) { if (room.nextLeft !== null) { Sound.click(); room.ready(); renderLive(); } return; } // the lobby moves on together
     Sound.click();
     const L = lenOf(G);
     if (!L) { // endless: top up the queue so it never runs out
@@ -379,10 +383,11 @@
     if (G.mode === 'archive') { const a = store.archive[G.key] || { best: 0, plays: 0 }; a.plays++; a.best = Math.max(a.best, entry.score); store.archive[G.key] = a; entry.dayNo = dayIndex(G.key) + 1; }
     store.history.push(entry); if (store.history.length > 400) store.history.splice(0, store.history.length - 400);
     store.recent = [...store.recent.filter(id => !G.ids.includes(id)), ...G.ids].slice(-600);
+    const board = inParty() ? partyBoard() : null;
     store.active = null; G = null; save();
     if (silent) return;
     Sound.finish();
-    showResults(entry, true);
+    showResults(board ? Object.assign({}, entry, { party: board }) : entry, true); // the scoreboard isn't kept in the history
   }
 
   function abandon(silent) {
@@ -396,6 +401,7 @@
   // Leave the current dive (confirming when needed), then run fn.
   function leaveThen(fn) {
     if (!G) return fn();
+    if (G.mode === 'party') return confirmBox('Leave this game? The others keep playing without you.', () => { leaveRoom(); discardDive(); fn(); });
     if (G.mode === 'daily') return confirmBox(DAILY_LEAVE, () => { abandon(true); fn(); });
     const answered = G.results.filter(Boolean).length;
     if (!answered) { discardDive(); return fn(); }
@@ -408,6 +414,7 @@
     if (!G) return;
     Sound.click();
     if (G.mode === 'daily') return toast("The Daily Flush can't be restarted. It's one attempt per day.");
+    if (G.mode === 'party') return toast("Lobby games can't be restarted.");
     if (G.ranked) return toast("Ranked runs can't be restarted. Finish it to get paid.");
     const { mode, key } = G;
     const go = () => { discardDive(); startGame(mode, key); };
@@ -418,12 +425,13 @@
   // ---------- rendering: screens ----------
   function show(id) {
     $$('.screen').forEach(s => s.classList.toggle('active', s.id === 'screen-' + id));
-    document.body.dataset.screen = id;
+    document.body.dataset.screen = id; document.body.classList.toggle('party', !!(G && G.mode === 'party'));
     $('#gauge').classList.toggle('active', id === 'game');
   }
 
   function showTitle() {
     if (G) return showGame();
+    if (room) leaveRoom();
     show('title'); Ocean.setView('title'); updateTitle();
     setTimeout(() => $('#btn-begin').focus({ preventScroll: true }), 50);
   }
@@ -462,7 +470,7 @@
     }
   }
 
-  function promptLabel() { const L = lenOf(G), r = G.ranked ? 'RANKED · ' : ''; return L ? `${r}PROMPT ${G.idx + 1} OF ${L}` : `PROMPT ${G.idx + 1} · ENDLESS`; }
+  function promptLabel() { const L = lenOf(G), r = G.ranked ? 'RANKED · ' : G.mode === 'party' && room ? `LOBBY ${room.code} · ` : ''; return L ? `${r}PROMPT ${G.idx + 1} OF ${L}` : `PROMPT ${G.idx + 1} · ENDLESS`; }
   function renderQuestion(restoring) {
     const q = curQ(); if (!q) return;
     $('#prompt-no').textContent = promptLabel();
@@ -487,7 +495,7 @@
     $('#answer').disabled = reading; $('#btn-dive').disabled = reading;
     $('#btn-skip').textContent = 'SKIP ▸▸';
     if (!reading) { const inp = $('#answer'); setTimeout(() => inp.focus({ preventScroll: true }), 30); }
-    tick();
+    renderLive(); tick();
   }
 
   function renderReveal(animate) {
@@ -504,7 +512,7 @@
       $('#reveal-blurb').textContent = t.blurb;
     } else {
       rev.style.setProperty('--tc', '#8aa0b8');
-      $('#tier-name').textContent = r.reason === 'skip' ? 'SKIPPED' : r.reason === 'surfaced' ? 'SURFACED' : "TIME'S UP";
+      $('#tier-name').textContent = r.reason === 'away' ? 'AWAY' : r.reason === 'skip' ? 'SKIPPED' : r.reason === 'surfaced' ? 'SURFACED' : "TIME'S UP";
       $('#reveal-answer').textContent = r.input ? `“${r.input}”` : '—';
       $('#reveal-pts').innerHTML = `<span class="pts">+0 PTS</span> <span class="dot">·</span> stuck in the bowl`;
       $('#reveal-blurb').textContent = r.reason === 'skip' ? 'Skipped. Every answer is in the flush log at the end.' : 'Nothing went down this time.';
@@ -515,12 +523,12 @@
     drawTierIcon(t ? t.key : null);
     document.body.classList.remove('intro');
     renderHud(); if (last) $('#pips').dataset.label = 'FLUSH COMPLETE';
-    $('#btn-descend').disabled = false;
+    $('#btn-descend').disabled = false; renderLive();
     setTimeout(() => $('#btn-descend').focus({ preventScroll: true }), 30);
   }
 
   // DESCEND: the answer, in its rarity color, is dragged down with the shrimp.
-  let sinkTimer = null;
+  let sinkTimer = null, sinkStart = null;
   function sink() {
     const r = G.results[G.idx]; const t = tierOf(r.score);
     setPhase('sinking');
@@ -534,8 +542,9 @@
     Ocean.setShrimpX(0.5);
     const reduced = store.settings.motion === 'reduced';
     const dur = reduced ? 0 : 1500 + t.depth * 1.9;
-    setTimeout(() => {
-      Ocean.setDepth(G.depth, { duration: dur });
+    clearTimeout(sinkStart);
+    sinkStart = setTimeout(() => {
+      if (!G) return; Ocean.setDepth(G.depth, { duration: dur });
       Sound.descend(dur || 300);
     }, reduced ? 0 : 450);
     clearTimeout(sinkTimer);
@@ -649,15 +658,17 @@
     $('#screen-results').scrollTop = 0;
     const modeLabel = entry.mode === 'daily' ? `FLUSH #${entry.dayNo} COMPLETE`
       : entry.mode === 'archive' ? `ARCHIVE FLUSH #${entry.dayNo} COMPLETE`
-      : entry.mode === 'pack' ? `${(PACKS.find(p => p.key === entry.key) || {}).name || entry.key} PACK COMPLETE`.toUpperCase() : entry.ranked ? `RANKED ${countOf(entry)}-PROMPT FLUSH` : entry.len === 0 ? `ENDLESS RUN · ${countOf(entry)} PROMPTS` : `${countOf(entry)}-PROMPT FLUSH COMPLETE`;
+      : entry.mode === 'pack' ? `${(PACKS.find(p => p.key === entry.key) || {}).name || entry.key} PACK COMPLETE`.toUpperCase() : entry.mode === 'party' ? 'LOBBY GAME COMPLETE' : entry.ranked ? `RANKED ${countOf(entry)}-PROMPT FLUSH` : entry.len === 0 ? `ENDLESS RUN · ${countOf(entry)} PROMPTS` : `${countOf(entry)}-PROMPT FLUSH COMPLETE`;
     $('#res-mode').textContent = modeLabel;
     countUp($('#res-score'), entry.score, fresh ? 900 : 0);
     $('#res-depth').textContent = `-${fmt(entry.depth)}m`;
     $('#res-zone').textContent = entry.depth ? `Reached the ${Ocean.ZONES[Ocean.zoneIndex(entry.depth)].name}` : 'Never left the bowl';
+    renderBoard(entry.party);
     drawDiveChart(entry);
     drawStack(entry);
     const cl = $('#res-coins');
     if (entry.cheated) cl.innerHTML = 'Cheat code used · no Robux this time';
+    else if (entry.mode === 'party') cl.innerHTML = '';
     else if (entry.ranked) cl.innerHTML = `Paid out ${coinTag(entry.coins || 0)}`;
     else cl.innerHTML = `Free game · play <b>Ranked</b> to win Robux`;
     renderCoins();
@@ -683,11 +694,11 @@
       const ans = r.answer ? esc(r.answer) : r.input ? `"${esc(r.input)}"` : (r.reason === 'skip' ? 'skipped' : '—');
       const sub = t ? `<span style="color:${t.color}">${t.name}</span> · flushed ${fmt(Math.round(t.depth * depthScale(lenOf(entry))))}m` : (r.reason === 'skip' ? 'Skipped' : r.reason === 'surfaced' ? 'Pulled out early' : "Time's up") + ' · nothing flushed';
       const li = document.createElement('li'); li.className = 'catch-row';
-      li.innerHTML = `<button class="catch-head" aria-expanded="false"><span class="c-n">${i + 1}</span><span class="c-icon">${iconImg(t ? t.key : 'none')}</span><span class="c-body"><span class="c-q">${esc(q.q.replace(/\.$/, ''))}</span><span class="c-a${r.answer ? '' : ' miss'}">${ans}</span><span class="c-sub">${sub}</span></span><span class="c-p" style="color:${col}">${r.score}</span><span class="c-plus">+</span></button><div class="log-more" hidden></div>`;
+      li.innerHTML = `<button class="catch-head" aria-expanded="false"><span class="c-n">${i + 1}</span><span class="c-icon">${iconImg(t ? t.key : 'none')}</span><span class="c-body"><span class="c-q">${esc(q.q.replace(/\.$/, ''))}</span><span class="c-a${r.answer ? '' : ' miss'}">${ans}</span><span class="c-sub">${sub}</span></span><span class="c-p" style="color:${col}">${r.score}</span><span class="c-plus">+</span></button>${othersHtml(entry.party, i)}<div class="log-more" hidden></div>`;
       li.querySelector('.catch-head').addEventListener('click', () => toggleLog(li, q, r));
       list.appendChild(li);
     });
-    $('#btn-again').innerHTML = `<span class="tri">▼</span>${entry.mode === 'pack' ? 'PLAY PACK AGAIN' : 'PLAY AGAIN'}<span class="tri">▼</span>`;
+    $('#btn-again').innerHTML = `<span class="tri">▼</span>${entry.mode === 'party' && room ? 'BACK TO LOBBY' : entry.mode === 'pack' ? 'PLAY PACK AGAIN' : 'PLAY AGAIN'}<span class="tri">▼</span>`;
     renderLenPick();
     updateCountdown();
     setTimeout(() => $('#btn-share').focus({ preventScroll: true }), 60);
@@ -814,16 +825,18 @@
 
   function shareText(e) {
     const sq = { 0: '⬛', 10: '⬜', 15: '⬜', 30: '🟦', 60: '🟥', 85: '🟪', 100: '🟨' };
-    const head = e.mode === 'daily' || e.mode === 'archive' ? `FLUSHED #${e.dayNo}${e.mode === 'archive' ? ' (archive)' : ''}` : e.mode === 'pack' ? `FLUSHED · ${(PACKS.find(p => p.key === e.key) || {}).name} pack` : e.len === 0 ? 'FLUSHED · Endless' : `FLUSHED · ${countOf(e)} prompts`;
+    const head = e.mode === 'daily' || e.mode === 'archive' ? `FLUSHED #${e.dayNo}${e.mode === 'archive' ? ' (archive)' : ''}` : e.party ? `FLUSHED · ${ordinal(myPlace(e.party))} of ${e.party.length}` : e.mode === 'pack' ? `FLUSHED · ${(PACKS.find(p => p.key === e.key) || {}).name} pack` : e.len === 0 ? 'FLUSHED · Endless' : `FLUSHED · ${countOf(e)} prompts`;
     const n = countOf(e); const tail = e.len === 0 ? `${e.score} pts in ${n} prompts` : `${e.score}/${n * 100}`;
     return `${head} 🦆\n${tail} · -${fmt(e.depth)}m\n${e.results.map(r => sq[r.score] || '⬛').join('')}`;
   }
   async function copyShare() {
     if (!resultsEntry) return;
-    const txt = shareText(resultsEntry);
-    try { await navigator.clipboard.writeText(txt); toast('Result copied to clipboard'); }
-    catch (e) { const ta = document.createElement('textarea'); ta.value = txt; document.body.appendChild(ta); ta.select(); try { document.execCommand('copy'); toast('Result copied to clipboard'); } catch (x) { toast('Copy failed'); } ta.remove(); }
+    copyText(shareText(resultsEntry), 'Result copied to clipboard');
     Sound.click();
+  }
+  async function copyText(txt, done) {
+    try { await navigator.clipboard.writeText(txt); toast(done); }
+    catch (e) { const ta = document.createElement('textarea'); ta.value = txt; document.body.appendChild(ta); ta.select(); try { document.execCommand('copy'); toast(done); } catch (x) { toast('Copy failed'); } ta.remove(); }
   }
 
   // ---------- stats ----------
@@ -941,7 +954,7 @@
     openModal('STATISTICS', statsHtml());
     $('#btn-reset-stats').addEventListener('click', () => {
       confirmBox('Reset all statistics, history and streaks? Settings are kept. This cannot be undone.', () => {
-        const keep = store.settings; store = DEFAULTS(); store.settings = keep; store.seenHelp = true; if (G) store.active = G; save(); openStats(); toast('Statistics reset');
+        const keep = store.settings; store = DEFAULTS(); store.settings = keep; store.seenHelp = true; if (G && G.mode !== 'party') store.active = G; save(); openStats(); toast('Statistics reset');
       });
     });
   }
@@ -982,7 +995,7 @@
       <li>Rarer answers score more and flush your duck deeper. A perfect flush reaches <b>7,000m</b>.</li></ul>
       <table class="tier-table">${TIERS.slice().reverse().map(t => `<tr><td style="color:${t.color}">${t.name}</td><td>+${t.score}</td><td>${fmt(t.depth)}m</td></tr>`).join('')}</table>
       <p class="fine">Rarity tiers are our curated estimate of how likely a typical person is to think of each answer — not live player data.</p>
-      <p class="fine"><b>Endless</b> never stops: hit <b>END RUN</b> on any reveal to cash out. <b>Themed Packs</b> keep every prompt on one topic.</p>
+      <p class="fine"><b>Endless</b> never stops: hit <b>END RUN</b> on any reveal to cash out. <b>Themed Packs</b> keep every prompt on one topic. <b>Play with friends</b> gives everyone in a lobby the same 7 prompts, and nobody moves on until everyone has answered.</p>
       <button class="btn btn-wide" data-close>GOT IT</button>`);
   }
 
@@ -1031,9 +1044,155 @@
     $('#arc-play').focus();
   }
 
+  // ---------- play with friends ----------
+  // js/party.js decides what happens in a lobby, js/net.js carries the messages; this part is only the screens.
+  let room = null, net = null, roomTimer = null, roomTok = 0, doorMsg = '';
+  const RKEY = 'flushed.lobby'; // this tab's seat in a lobby, so a reload puts you straight back
+  const inParty = () => !!(room && G && G.mode === 'party');
+  const ordinal = n => n + (n % 100 > 10 && n % 100 < 14 ? 'th' : ['th', 'st', 'nd', 'rd'][n % 10] || 'th');
+  const myPlace = board => (board.find(x => x.me) || {}).place || board.length;
+  const lobbyLink = () => location.origin + location.pathname + '#' + room.code;
+  const setHash = h => { try { history.replaceState(null, '', location.pathname + location.search + (h ? '#' + h : '')); } catch (e) { /* file:// */ } };
+
+  function saveRoom() {
+    if (!room || !room.state) return;
+    const g = inParty() ? { g: G.partyGame, r: G.idx, end: G.phase === 'answering' || G.phase === 'intro' ? G.phaseEnd : 0 } : null;
+    try { sessionStorage.setItem(RKEY, JSON.stringify({ code: room.code, id: room.id, g, snap: room.snapshot() })); } catch (e) { /* private mode */ }
+  }
+  function enterRoom(code, host, resume) {
+    if (!(window.crypto && crypto.subtle)) { doorMsg = 'Lobbies need the https:// version of this page.'; return showParty(); }
+    if (room) leaveRoom();
+    const tok = ++roomTok, id = resume ? resume.id : Net.rid(12), link = { up: 0 }; doorMsg = '';
+    const mine = room = Party.Room({ code, id, host, name: store.settings.name, resume: resume && host ? resume.snap : null,
+      send: m => { if (link.net) link.net.send(m); },
+      onChange: S => { if (tok === roomTok) onRoom(S); },
+      onFail: why => { if (tok !== roomTok) return; leaveRoom(true); if (G && G.mode === 'party') discardDive();
+        doorMsg = why === 'full' ? `That lobby is full (${Party.MAX_PLAYERS} players).` : why === 'offline' ? "Can't reach the game network. Check your connection and try again." : `No lobby with the code ${code}. Check it with your friend.`; showParty(); } });
+    roomTimer = setInterval(roomTick, 250); setHash(code); showParty();
+    Net.connect(code, m => { if (tok === roomTok) { mine.receive(m); roomTick(); tick(); } }, () => { if (tok === roomTok) renderLobby(); })
+      .then(n => { if (tok !== roomTok) return n.close(); link.net = net = n; });
+  }
+  function leaveRoom(quiet) {
+    if (!room) return; if (!quiet) room.leave(); if (net) net.close();
+    roomTok++; clearInterval(roomTimer); room = net = null; setHash('');
+    try { sessionStorage.removeItem(RKEY); } catch (e) { /* private mode */ }
+  }
+  function roomTick() { if (!room) return; room.tick(!!net && net.up > 0); if (room && room.state) { renderLive(); if (room.isHost()) saveRoom(); } }
+  function resumeRoom() { // on page load: back to the seat this tab had, or to the door when the link has a code in it
+    let R = null; try { R = JSON.parse(sessionStorage.getItem(RKEY) || 'null'); } catch (e) { /* unreadable */ }
+    const code = Party.cleanCode(location.hash);
+    if (R && R.code && R.id && (!code || code === R.code)) { resumeAt = R.g; return enterRoom(R.code, !!(R.snap && R.snap.host), R); }
+    if (code.length === Party.CODE_LEN) showParty(code);
+  }
+  let resumeAt = null;
+
+  function onRoom(S) {
+    const me = room.me;
+    if (S.phase === 'play' && me && me.in) {
+      if (!inParty() || G.partyGame !== S.g) startParty(S, me);
+      else if (S.r > G.idx) { stopSink(); settle(S, me); beginQuestion(S.r); }
+    } else if (S.phase === 'done' && inParty()) { stopSink(); settle(S, me); finish(); }
+    else if (inParty() && (!me || !me.in)) { discardDive(); showParty(); }
+    saveRoom(); renderLobby(); renderLive();
+  }
+  // what the lobby recorded for me is what counts (an answer can arrive after everyone has moved on)
+  function settle(S, me) {
+    const upto = S.phase === 'done' ? G.ids.length : S.r;
+    for (let i = 0; i < upto; i++) {
+      const x = me.res[i] || { s: 0, a: '', m: '', w: 'away' }, r = G.results[i];
+      if (!r || r.score !== x.s) G.results[i] = { id: G.ids[i], answer: x.s ? x.a : null, matched: x.m, input: x.a, score: x.s, tries: r ? r.tries : [], reason: x.w };
+    }
+    G.score = G.results.reduce((n, r) => n + (r ? r.score : 0), 0); G.depth = G.results.reduce((n, r) => n + (r && r.score ? tierOf(r.score).depth : 0), 0);
+    Ocean.setDepth(G.depth, { instant: true });
+  }
+  function stopSink() { clearTimeout(sinkTimer); clearTimeout(sinkStart); $('#sink').hidden = true; document.body.classList.remove('sinking'); Ocean.setShrimpX(null); }
+  function startParty(S, me) {
+    if (S.ids.some(id => !BY_ID.has(id))) { leaveRoom(); doorMsg = 'You and the host have different versions of the game. Refresh the page and join again.'; return showParty(); }
+    if (!$('#modal').hidden) closeModal(); if (!$('#menu').hidden) closeMenu();
+    const back = resumeAt && resumeAt.g === S.g && resumeAt.r === S.r ? resumeAt : null; resumeAt = null;
+    G = { mode: 'party', partyGame: S.g, ids: S.ids.slice(), len: S.ids.length, idx: S.r, results: [], score: 0, depth: 0, phase: 'answering', phaseEnd: Date.now() + ANSWER_MS, input: '', tries: [], startedAt: Date.now() };
+    Sound.start(); Ocean.setDepth(0, { instant: true });
+    if (S.r === 0 && !me.res[0] && !back) { showGame(true); return beginQuestion(0, true); }
+    settle(S, me); room.at(S.g, S.r); const x = me.res[S.r]; // joining back in the middle of a game
+    if (x) { G.results[S.r] = { id: S.ids[S.r], answer: x.s ? x.a : null, matched: x.m, input: x.a, score: x.s, tries: [], reason: x.w }; G.score += x.s; G.depth += x.s ? tierOf(x.s).depth : 0; G.phase = 'reveal'; }
+    else if (back && back.end) G.phaseEnd = Math.min(G.phaseEnd, back.end); // reloading doesn't buy more time
+    showGame(true);
+  }
+  function partyBoard() { return Party.places(room.standings()).map(x => ({ place: x.place, name: x.p.name, me: x.p.id === room.id, left: !x.p.on, score: x.score, res: x.p.res.slice() })); }
+
+  // the door (create or join) and the lobby itself share one screen
+  function showParty(code) {
+    if (G) return showGame();
+    show('party'); Ocean.setView('menu');
+    $('#pt-name').value = store.settings.name || ''; if (code) $('#pt-code').value = code;
+    renderLobby();
+    if (!room) setTimeout(() => (!store.settings.name ? $('#pt-name') : code ? $('#pt-join') : $('#pt-create')).focus({ preventScroll: true }), 50);
+  }
+  function renderLobby() {
+    if (document.body.dataset.screen !== 'party') return;
+    const S = room && room.state, me = room && room.me;
+    $('#pt-door').hidden = !!room; $('#pt-room').hidden = !room; $('#pt-msg').textContent = doorMsg; $('#pt-msg').hidden = !doorMsg;
+    if (!room) return;
+    $('#pt-big').textContent = room.code;
+    const host = room.isHost(), n = S ? S.players.filter(p => p.on).length : 0;
+    $('#pt-count').textContent = S ? `${n} / ${Party.MAX_PLAYERS}` : '';
+    $('#pt-list').innerHTML = !S ? '' : S.players.slice().sort((a, b) => a.o - b.o).map(p => `<li class="${p.id === room.id ? 'me' : ''}${p.on ? '' : ' off'}"><img class="pix" src="${duckURL()}" alt=""><span class="pt-n">${esc(p.name)}</span><span class="pt-t">${[p.id === room.hostId ? 'HOST' : '', p.id === room.id ? 'YOU' : '', p.on ? '' : 'OFFLINE'].filter(Boolean).join(' · ')}</span>${S.phase !== 'lobby' && p.in ? `<b>${Party.total(p)}</b>` : ''}</li>`).join('');
+    const go = $('#pt-start'); go.hidden = !S || !host || S.phase === 'play'; go.innerHTML = `<span class="tri">▼</span>${S && S.phase === 'done' ? 'PLAY AGAIN' : 'START'}<span class="tri">▼</span>`;
+    const wait = $('#pt-wait'); wait.hidden = !!(S && host && n > 1 && S.phase !== 'play');
+    wait.textContent = !S ? (net && net.up ? (host ? 'Opening the lobby…' : 'Looking for the lobby…') : 'Connecting…')
+      : S.phase === 'play' ? (me && !me.in ? `A game is on (prompt ${S.r + 1} of ${S.ids.length}). You're in the next one.` : 'Starting…')
+      : host ? 'Send your friends the code or the link. Everyone here plays when you hit start.' : `Waiting for ${room.hostName() || 'the host'} to start…`;
+  }
+  let duckSrc = ''; const duckURL = () => duckSrc || (duckSrc = Ocean.sprite('duck0').c.toDataURL());
+
+  // during a game: who has answered, and after your own answer, what everyone said
+  let liveKey = '';
+  function renderLive() {
+    const on = inParty(); $('#pt-live').hidden = !on; $('#pt-rev').hidden = !on; if (!on) { liveKey = ''; return; }
+    const S = room.state, r = G.idx, list = S.players.filter(p => p.in), here = list.filter(p => p.on), same = S.g === G.partyGame && S.r === r;
+    const has = p => p.res[r] || (p.id === room.id && G.phase !== 'answering' && G.phase !== 'intro'), left = here.filter(p => !has(p)).length, ms = room.nextLeft;
+    const key = JSON.stringify([r, G.phase, same, list.map(p => [p.name, p.on, p.ok, p.res])]);
+    if (key !== liveKey) {
+      liveKey = key;
+      $('#pt-live').innerHTML = list.map(p => `<li class="${has(p) ? 'in' : ''}${p.on ? '' : ' off'}">${has(p) ? '✓ ' : ''}${esc(p.id === room.id ? 'You' : p.name)}</li>`).join('');
+      if (G.phase === 'reveal') $('#pt-rev').innerHTML = Party.places(room.standings()).map(({ p, score, place }) => {
+        const x = p.res[r], t = x && x.s ? tierOf(x.s) : null;
+        return `<li class="${p.id === room.id ? 'me' : ''}${p.on ? '' : ' off'}"><span class="lv-p">${place}</span><span class="lv-n">${esc(p.name)}</span><span class="lv-a"${t ? ` style="color:${t.color}"` : ''}>${x ? (t ? esc(x.a) : 'no answer') : p.on ? 'still thinking…' : 'left'}</span><span class="lv-s"${t ? ` style="color:${t.color}"` : ''}>${x ? '+' + x.s : ''}</span><b>${score}</b></li>`; }).join('');
+    }
+    if (G.phase !== 'reveal') return;
+    const b = $('#btn-descend'), me = room.me, last = r >= G.ids.length - 1, sec = Math.ceil((ms || 0) / 1000);
+    const txt = left || ms === null ? (left ? `WAITING FOR ${left} MORE` : 'WAITING…') : me && me.ok ? `READY ✓ · ${sec}` : `${last ? 'FINAL SCORES' : 'NEXT PROMPT'} IN ${sec} ${last ? '▲' : '▼'}`;
+    if (b.textContent !== txt) b.textContent = txt;
+    const dis = !!left || ms === null || !!(me && me.ok); if (b.disabled !== dis) { b.disabled = dis; if (!dis && $('#modal').hidden && $('#menu').hidden) b.focus({ preventScroll: true }); }
+  }
+  function renderBoard(board) {
+    const box = $('#res-party'); box.hidden = !board; if (!board) return;
+    const top = board.filter(x => x.place === 1), won = top.some(x => x.me);
+    $('#rp-head').textContent = board.length < 2 ? 'JUST YOU THIS TIME' : top.length > 1 ? `TIE: ${top.map(x => (x.me ? 'YOU' : x.name)).join(' + ')}` : won ? 'YOU WIN' : `${top[0].name} WINS`;
+    $('#rp-list').innerHTML = board.map(x => `<li class="${x.me ? 'me' : ''}${x.place === 1 ? ' first' : ''}"><span class="rp-p">${x.place}</span><span class="rp-n">${esc(x.name)}${x.me ? ' <i>YOU</i>' : x.left ? ' <i>LEFT</i>' : ''}</span><span class="rp-d">${Array.from({ length: Party.PROMPTS }, (_, i) => { const r = x.res[i]; return `<i${r && r.s ? ` style="background:${tierOf(r.s).color}"` : ''} title="${r ? r.s : 0}"></i>`; }).join('')}</span><b>${x.score}</b></li>`).join('');
+  }
+  function othersHtml(board, i) {
+    if (!board || board.length < 2) return '';
+    return `<ul class="c-others">${board.filter(x => !x.me).map(x => { const r = x.res[i], t = r && r.s ? tierOf(r.s) : null; return `<li><span>${esc(x.name)}</span><em${t ? ` style="color:${t.color}"` : ''}>${t ? `${esc(r.a)} +${r.s}` : 'no answer'}</em></li>`; }).join('')}</ul>`;
+  }
+  function wireParty() {
+    const named = () => { const n = Party.cleanName($('#pt-name').value); if (!n) { doorMsg = 'Type a name first, so your friends know who you are.'; renderLobby(); $('#pt-name').focus(); return false; } store.settings.name = n; save(); return true; };
+    const join = () => { const c = Party.cleanCode($('#pt-code').value); if (!named()) return; if (c.length !== Party.CODE_LEN) { doorMsg = `A lobby code is ${Party.CODE_LEN} letters.`; renderLobby(); return $('#pt-code').focus(); } enterRoom(c, false); };
+    $('#btn-party').addEventListener('click', () => { Sound.click(); if (G) return showGame(); doorMsg = ''; showParty(); });
+    $('#pt-create').addEventListener('click', () => { Sound.unlock(); Sound.click(); if (named()) enterRoom(Party.newCode(), true); });
+    $('#pt-joinf').addEventListener('submit', e => { e.preventDefault(); Sound.unlock(); Sound.click(); join(); });
+    $('#pt-name').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); if (Party.cleanCode($('#pt-code').value).length === Party.CODE_LEN) join(); else if (named()) { doorMsg = ''; renderLobby(); $('#pt-create').focus(); } } });
+    $('#pt-code').addEventListener('input', e => { e.target.value = Party.cleanCode(e.target.value); });
+    $('#pt-start').addEventListener('click', () => { if (!room || !room.isHost()) return; Sound.click(); room.start(randomIds(null, Party.PROMPTS)); });
+    $('#pt-copy').addEventListener('click', () => { Sound.click(); copyText(lobbyLink(), 'Invite link copied'); });
+    $('#pt-leave').addEventListener('click', () => { Sound.click(); leaveRoom(); showParty(); });
+    window.addEventListener('hashchange', () => { const c = Party.cleanCode(location.hash); if (c.length !== Party.CODE_LEN || (room && room.code === c)) return; if (G) return toast('Finish or quit this game first, then open the link again.'); if (room) leaveRoom(); doorMsg = ''; showParty(c); });
+  }
+
   // ---------- packs ----------
   function showPacks() {
     if (G) return showGame();
+    if (room) leaveRoom();
     show('packs'); Ocean.setView('menu');
     const box = $('#packs'); box.innerHTML = '';
     PACKS.forEach((p, i) => {
@@ -1069,7 +1228,7 @@
   }
   function openMenu() {
     lastFocus = document.activeElement;
-    $('#menu').hidden = false; $('#menu-quit').hidden = !G; $('#menu-restart').hidden = !G || G.mode === 'daily';
+    $('#menu').hidden = false; $('#menu-quit').hidden = !G; $('#menu-restart').hidden = !G || G.mode === 'daily' || G.mode === 'party';
     $('#menu-foot').textContent = `${fmt(QS.length)} prompts in the deep · Daily #${dayIndex(todayKey()) + 1}`;
     setTimeout(() => $('#menu .menu-item').focus(), 30);
   }
@@ -1082,6 +1241,7 @@
     if (act === 'home') return leaveThen(showTitle);
     if (act === 'daily') return leaveThen(() => startGame('unlimited'));
     if (act === 'unlimited') return leaveThen(() => startGame('unlimited'));
+    if (act === 'party') return G && G.mode === 'party' ? showGame() : leaveThen(() => showParty());
     if (act === 'packs') return leaveThen(showPacks);
     if (act === 'archive') return leaveThen(showArchive);
     if (act === 'quit') return quitDive();
@@ -1139,7 +1299,7 @@
 
     $('#btn-skip').addEventListener('click', skip);
     $('#btn-descend').addEventListener('click', next);
-    $('#btn-again').addEventListener('click', () => { Sound.click(); const e = resultsEntry; if (e && e.mode === 'pack') return startGame('pack', e.key); openPlayAgain(); });
+    $('#btn-again').addEventListener('click', () => { Sound.click(); const e = resultsEntry; if (e && e.mode === 'pack') return startGame('pack', e.key); if (e && e.mode === 'party' && room) return showParty(); openPlayAgain(); });
     $('#btn-res-archive').addEventListener('click', () => { Sound.click(); showArchive(); });
     $('#btn-stats2').addEventListener('click', openStats);
     $('#btn-stats-title').addEventListener('click', () => { Sound.click(); openStats(); });
@@ -1153,6 +1313,7 @@
     $('#btn-settings').addEventListener('click', () => { Sound.click(); openSettings(); });
     $('#btn-menu').addEventListener('click', () => { Sound.click(); openMenu(); });
     $('#btn-sound').addEventListener('click', () => { store.settings.sound = !store.settings.sound; applySettings(); save(); Sound.click(); toast(store.settings.sound ? 'Sound on' : 'Sound off'); });
+    wireParty();
     $$('#menu [data-act]').forEach(b => b.addEventListener('click', () => menuAction(b.dataset.act)));
     $('#menu').addEventListener('click', e => { if (e.target.id === 'menu' || e.target.closest('[data-close]')) closeMenu(); });
     $('#modal').addEventListener('click', e => { if (e.target.id === 'modal') closeModal(); });
@@ -1164,6 +1325,7 @@
       if (e.key === 'Escape') {
         if (!$('#modal').hidden) return closeModal();
         if (!$('#menu').hidden) return closeMenu();
+        if (document.body.dataset.screen === 'party' && !room) return showTitle();
         if (['archive', 'packs'].includes(document.body.dataset.screen)) return showTitle();
         return;
       }
@@ -1219,20 +1381,21 @@
       if ((!lenOf(G) || G.ranked) && G.results.filter(Boolean).length) abandon(true); else if (G.ranked) { store.coins = (store.coins ?? START_COINS) + (G.price || 0); discardDive(); } else discardDive(); // ranked with no answers yet: refund
       startGame(A.mode === 'pack' ? 'pack' : 'unlimited', A.mode === 'pack' ? A.key : undefined);
     } else store.active = null;
+    if (!G) resumeRoom();
     buildDepthLabels(); requestAnimationFrame(labelLoop);
     tickTimer = setInterval(tick, 100);
     setInterval(updateCountdown, 1000);
     document.addEventListener('visibilitychange', () => {
       // Practice dives pause while the tab is hidden; the Daily Dive keeps running so it can't be paused to look things up.
-      if (G && G.mode !== 'daily' && G.phase === 'answering') {
+      if (G && G.mode !== 'daily' && G.mode !== 'party' && G.phase === 'answering') {
         if (document.hidden) { G.pausedLeft = Math.max(0, G.phaseEnd - Date.now()); save(); }
         else if (G.pausedLeft !== undefined) { G.phaseEnd = Date.now() + G.pausedLeft; delete G.pausedLeft; save(); }
       }
-      if (!document.hidden) tick();
+      if (!document.hidden) { tick(); if (net) net.kick(); roomTick(); }
     });
   }
 
   // test hooks (used by automated checks; harmless in play)
-  window.__krillion = { get G() { return G; }, get store() { return store; }, dailyIds, randomIds, match, QS, BY_ID, submit, next, skip, finish };
+  window.__krillion = { get G() { return G; }, get store() { return store; }, dailyIds, randomIds, match, QS, BY_ID, submit, next, skip, finish, get room() { return room; }, get net() { return net; } };
   boot();
 })();
